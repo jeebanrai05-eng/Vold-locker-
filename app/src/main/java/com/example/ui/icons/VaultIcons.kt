@@ -683,4 +683,80 @@ object VaultIcons {
       }
     }
   }
+
+  val Copy: ImageVector by lazy {
+    lucideIcon("Copy") {
+      strokePath {
+        moveTo(10f, 8f)
+        horizontalLineTo(20f)
+        arcTo(2f, 2f, 0f, false, true, 22f, 10f)
+        verticalLineTo(20f)
+        arcTo(2f, 2f, 0f, false, true, 20f, 22f)
+        horizontalLineTo(10f)
+        arcTo(2f, 2f, 0f, false, true, 8f, 20f)
+        verticalLineTo(10f)
+        arcTo(2f, 2f, 0f, false, true, 10f, 8f)
+        close()
+      }
+      strokePath {
+        moveTo(4f, 16f)
+        curveTo(2.9f, 16f, 2f, 15.1f, 2f, 14f)
+        verticalLineTo(4f)
+        curveTo(2f, 2.9f, 2.9f, 2f, 4f, 2f)
+        horizontalLineTo(14f)
+        curveTo(15.1f, 2f, 16f, 2.9f, 16f, 4f)
+      }
+    }
+  }
+
+  val ClipboardPaste: ImageVector by lazy {
+    lucideIcon("ClipboardPaste") {
+      strokePath {
+        moveTo(15f, 2f)
+        horizontalLineTo(9f)
+        arcTo(1f, 1f, 0f, false, false, 8f, 3f)
+        verticalLineTo(5f)
+        arcTo(1f, 1f, 0f, false, false, 9f, 6f)
+        horizontalLineTo(15f)
+        arcTo(1f, 1f, 0f, false, false, 16f, 5f)
+        verticalLineTo(3f)
+        arcTo(1f, 1f, 0f, false, false, 15f, 2f)
+        close()
+      }
+      strokePath {
+        moveTo(16f, 4f)
+        horizontalLineTo(18f)
+        arcTo(2f, 2f, 0f, false, true, 20f, 6f)
+        verticalLineTo(20f)
+        arcTo(2f, 2f, 0f, false, true, 18f, 22f)
+        horizontalLineTo(6f)
+        arcTo(2f, 2f, 0f, false, true, 4f, 20f)
+        verticalLineTo(6f)
+        arcTo(2f, 2f, 0f, false, true, 6f, 4f)
+        horizontalLineTo(8f)
+      }
+    }
+  }
+
+  val Download: ImageVector by lazy {
+    lucideIcon("Download") {
+      strokePath {
+        moveTo(21f, 15f)
+        verticalLineTo(19f)
+        arcTo(2f, 2f, 0f, false, true, 19f, 21f)
+        horizontalLineTo(5f)
+        arcTo(2f, 2f, 0f, false, true, 3f, 19f)
+        verticalLineTo(15f)
+      }
+      strokePath {
+        moveTo(7f, 10f)
+        lineTo(12f, 15f)
+        lineTo(17f, 10f)
+      }
+      strokePath {
+        moveTo(12f, 15f)
+        verticalLineTo(3f)
+      }
+    }
+  }
 }

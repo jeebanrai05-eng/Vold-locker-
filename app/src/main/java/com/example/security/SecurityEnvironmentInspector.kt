@@ -132,7 +132,7 @@ object SecurityEnvironmentInspector {
   private fun detectEmulator(): Boolean = isEmulatorEnvironment()
 
   @Suppress("DEPRECATION")
-  private fun getSigningCertSha256(context: Context): String? {
+  internal fun getSigningCertSha256(context: Context): String? {
     return try {
       val pm = context.packageManager
       val pkgName = context.packageName

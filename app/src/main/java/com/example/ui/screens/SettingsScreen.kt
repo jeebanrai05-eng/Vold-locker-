@@ -78,6 +78,7 @@ fun SettingsScreen(
   onOpenHiddenVault: () -> Unit,
   onOpenBackup: () -> Unit,
   onOpenAbout: () -> Unit,
+  onOpenSelfUpdate: () -> Unit = {},
   onSelectAutoLock: (AutoLockTimeout) -> Unit,
   onToggleScreenshotProtection: (Boolean) -> Unit,
   onTogglePrivacyOverlay: (Boolean) -> Unit,
@@ -321,6 +322,14 @@ fun SettingsScreen(
           Spacer(modifier = Modifier.height(8.dp))
           PremiumVaultCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              SettingsActionItem(
+                icon = VaultIcons.Download,
+                title = "App Updates (Self-Update)",
+                subtitle = "Verify & install signed offline APK updates",
+                accent = VaultElectricBlue,
+                badge = "VERIFY",
+                onClick = onOpenSelfUpdate,
+              )
               SettingsActionItem(
                 icon = VaultIcons.Database,
                 title = "Version",

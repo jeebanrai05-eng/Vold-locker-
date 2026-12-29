@@ -17,16 +17,18 @@ import kotlin.math.roundToInt
 /**
  * Lifecycle-safe Android [TextToolbar] implementation for Jetpack Compose.
  *
- * Prevents double-finish calls to [ActionMode.finish] on `TYPE_FLOATING` action modes when
- * menus close after an action click, focus clears, or screens dispose during navigation
- * (eliminating `DecorView: Destroying unexpected ActionMode instance of TYPE_FLOATING` errors).
+ * Prevents duplicate [ActionMode.finish] calls on `TYPE_FLOATING` action modes when menus
+ * close after action clicks, focus changes, view detach, or screen disposal during navigation
+ * (preventing `DecorView: Destroying unexpected ActionMode instance of TYPE_FLOATING` errors),
+ * while keeping the menu open after `Select All` so users can immediately tap Copy or Cut.
  */
 class SafeAndroidTextToolbar(
   private val view: View,
 ) : TextToolbar {
 
   private var actionMode: ActionMode? = null
-  private var isModeClosingOrDestroyed: Boolean = false
+  private var isModeClosingOrDestroyed: Boolean = true
+  private var isViewAttached: Boolean = view.isAttachedToWindow
   private var contentRect: Rect = Rect.Zero
 
   private var onCopy: (() -> Unit)? = null
@@ -36,6 +38,23 @@ class SafeAndroidTextToolbar(
 
   override var status: TextToolbarStatus = TextToolbarStatus.Hidden
     private set
+
+  private val attachStateListener =
+    object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) {
+        isViewAttached = true
+      }
+
+      override fun onViewDetachedFromWindow(v: View) {
+        // Window teardown already destroys floating ActionModes; clear refs without calling finish().
+        isViewAttached = false
+        clearModeState()
+      }
+    }
+
+  init {
+    view.addOnAttachStateChangeListener(attachStateListener)
+  }
 
   private val actionModeCallback =
     object : ActionMode.Callback2() {
@@ -49,33 +68,39 @@ class SafeAndroidTextToolbar(
         if (menu == null || mode == null) return false
         menu.clear()
         updateMenuItems(menu)
-        return true
+        return menu.size() > 0
       }
 
       override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+        val itemId = item?.itemId ?: return false
         val action =
-          when (item?.itemId) {
+          when (itemId) {
             MENU_ID_COPY -> onCopy
             MENU_ID_PASTE -> onPaste
             MENU_ID_CUT -> onCut
             MENU_ID_SELECT_ALL -> onSelectAll
             else -> return false
           }
+
+        if (itemId == MENU_ID_SELECT_ALL) {
+          // Keep the ActionMode open so Compose updates the menu with Copy/Cut immediately.
+          action?.invoke()
+          actionMode?.invalidate()
+          return true
+        }
+
+        // Capture mode locally, invoke Compose action, and finish at most once.
+        val activeBefore = actionMode
         action?.invoke()
-        if (mode != null && actionMode === mode && !isModeClosingOrDestroyed) {
-          isModeClosingOrDestroyed = true
-          actionMode = null
-          status = TextToolbarStatus.Hidden
-          mode.finish()
+        if (mode != null && activeBefore === mode && actionMode === mode && !isModeClosingOrDestroyed) {
+          finishModeSafely(mode)
         }
         return true
       }
 
       override fun onDestroyActionMode(mode: ActionMode?) {
-        if (actionMode === mode || mode == null) {
-          isModeClosingOrDestroyed = true
-          actionMode = null
-          status = TextToolbarStatus.Hidden
+        if (mode == null || actionMode === mode) {
+          clearModeState()
         }
       }
 
@@ -121,7 +146,17 @@ class SafeAndroidTextToolbar(
     onCut = onCutRequested
     onSelectAll = onSelectAllRequested
 
-    if (!view.isAttachedToWindow) {
+    if (!isViewAttached || !view.isAttachedToWindow) {
+      clearModeState()
+      return
+    }
+
+    val hasAnyAction =
+      onCopyRequested != null ||
+        onPasteRequested != null ||
+        onCutRequested != null ||
+        onSelectAllRequested != null
+    if (!hasAnyAction) {
       hide()
       return
     }
@@ -129,30 +164,53 @@ class SafeAndroidTextToolbar(
     val currentMode = actionMode
     if (currentMode != null && !isModeClosingOrDestroyed) {
       status = TextToolbarStatus.Shown
-      currentMode.invalidate()
+      runCatching {
+        currentMode.invalidateContentRect()
+        currentMode.invalidate()
+      }
       return
     }
 
     isModeClosingOrDestroyed = false
     status = TextToolbarStatus.Shown
-    val started = view.startActionMode(actionModeCallback, ActionMode.TYPE_FLOATING)
+    val started =
+      runCatching {
+        view.startActionMode(actionModeCallback, ActionMode.TYPE_FLOATING)
+      }.getOrNull()
+
     if (started == null) {
-      actionMode = null
-      isModeClosingOrDestroyed = true
-      status = TextToolbarStatus.Hidden
+      clearModeState()
     } else {
       actionMode = started
     }
   }
 
   override fun hide() {
-    status = TextToolbarStatus.Hidden
     val currentMode = actionMode
     val alreadyClosing = isModeClosingOrDestroyed
+    clearModeState()
+    if (currentMode != null && !alreadyClosing) {
+      finishModeSafely(currentMode)
+    }
+  }
+
+  fun dispose() {
+    hide()
+    view.removeOnAttachStateChangeListener(attachStateListener)
+  }
+
+  private fun clearModeState() {
     actionMode = null
     isModeClosingOrDestroyed = true
-    if (currentMode != null && !alreadyClosing && view.isAttachedToWindow) {
-      currentMode.finish()
+    status = TextToolbarStatus.Hidden
+  }
+
+  private fun finishModeSafely(mode: ActionMode) {
+    isModeClosingOrDestroyed = true
+    actionMode = null
+    status = TextToolbarStatus.Hidden
+    if (isViewAttached && view.isAttachedToWindow) {
+      runCatching { mode.finish() }
     }
   }
 
@@ -169,7 +227,7 @@ fun rememberSafeTextToolbar(): SafeAndroidTextToolbar {
   val view = LocalView.current
   val toolbar = remember(view) { SafeAndroidTextToolbar(view) }
   DisposableEffect(toolbar) {
-    onDispose { toolbar.hide() }
+    onDispose { toolbar.dispose() }
   }
   return toolbar
 }

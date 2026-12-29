@@ -63,11 +63,15 @@ class MainActivityUiLaunchTest {
         }.getOrDefault(false)
       }
 
-      // 4. Create an encrypted note from Dashboard FAB
+      // 4. Create an encrypted note from Dashboard FAB with Copy/Paste toolbar verification
       composeTestRule.onNodeWithTag("dashboard_create_note_fab").performClick()
       composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("editor_copy_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("editor_paste_button").assertIsDisplayed()
       composeTestRule.onNodeWithTag("note_title_input").performTextInput("Zero Trust Keys")
       composeTestRule.onNodeWithTag("note_content_input").performTextInput("Offline AES-256-GCM note.")
+      composeTestRule.onNodeWithTag("editor_copy_button").performClick()
+      composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("note_save_icon_button").performClick()
 
       // Wait for return to Dashboard

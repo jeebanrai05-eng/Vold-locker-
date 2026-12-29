@@ -55,3 +55,6 @@ object PrivacySettingsRoute
 
 @Serializable
 object AboutRoute
+
+@Serializable
+object SelfUpdateRoute

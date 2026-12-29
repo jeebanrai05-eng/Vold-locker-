@@ -180,7 +180,6 @@ class BlackVaultSecurityIntegrationTest {
         )
       }
     }
-    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
   }
 
   @Test

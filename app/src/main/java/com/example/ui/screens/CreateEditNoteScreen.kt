@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -14,27 +15,36 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,20 +78,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.VerticalDivider
 import com.example.R
 import com.example.domain.model.NoteAttachmentMeta
 import com.example.domain.model.NoteCategory
@@ -114,7 +134,7 @@ import kotlinx.coroutines.delay
  * Screens 7 & 8: Distraction-free Create & Edit Note experience with live encrypted autosave,
  * rich markdown toolbar, tags, zero-permission Photo Picker & SAF encrypted attachments.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CreateEditNoteScreen(
   isCreateMode: Boolean,
@@ -137,8 +157,25 @@ fun CreateEditNoteScreen(
 ) {
   val focusManager = LocalFocusManager.current
   val textToolbar = LocalTextToolbar.current
+  val clipboardManager = LocalClipboardManager.current
+  val density = LocalDensity.current
+  val editorScrollState = rememberScrollState()
+  val bringIntoViewRequester = remember { BringIntoViewRequester() }
+  val imeBottomPx = WindowInsets.ime.getBottom(density)
   val accent = if (activeVaultType == VaultType.HIDDEN) VaultCyan else VaultViolet
+
   var isPreviewMode by remember { mutableStateOf(false) }
+  var isContentFocused by remember { mutableStateOf(false) }
+  var contentTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+  var contentFieldValue by remember(editorState.noteId) {
+    mutableStateOf(
+      TextFieldValue(
+        text = editorState.content,
+        selection = TextRange(editorState.content.length),
+      )
+    )
+  }
+  var clipboardFeedback by remember { mutableStateOf<String?>(null) }
   var newTagInput by remember { mutableStateOf("") }
   var folderDropdownExpanded by remember { mutableStateOf(false) }
   var categoryDropdownExpanded by remember { mutableStateOf(false) }
@@ -146,6 +183,132 @@ fun CreateEditNoteScreen(
   var showCreateLockPasswordDialog by remember { mutableStateOf(false) }
   var createModeNotePassword by remember { mutableStateOf("") }
   var viewingAttachmentMeta by remember { mutableStateOf<NoteAttachmentMeta?>(null) }
+
+  // Keep TextFieldValue synced when content changes externally (load, preview checklist toggle).
+  LaunchedEffect(editorState.content) {
+    if (contentFieldValue.text != editorState.content) {
+      val clampedStart = contentFieldValue.selection.start.coerceIn(0, editorState.content.length)
+      val clampedEnd = contentFieldValue.selection.end.coerceIn(0, editorState.content.length)
+      contentFieldValue =
+        contentFieldValue.copy(
+          text = editorState.content,
+          selection = TextRange(clampedStart, clampedEnd),
+        )
+    }
+  }
+
+  // Auto-dismiss transient clipboard toast chip
+  LaunchedEffect(clipboardFeedback) {
+    if (clipboardFeedback != null) {
+      delay(2200L)
+      clipboardFeedback = null
+    }
+  }
+
+  // Automatically scroll cursor into comfortable view above the keyboard while typing or pasting.
+  LaunchedEffect(
+    isContentFocused,
+    contentFieldValue.text,
+    contentFieldValue.selection,
+    contentTextLayout,
+    imeBottomPx,
+  ) {
+    if (!isContentFocused || isPreviewMode) return@LaunchedEffect
+    val layout = contentTextLayout ?: return@LaunchedEffect
+    val safeOffset = contentFieldValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
+    val cursorRect = layout.getCursorRect(safeOffset)
+    val topMarginPx = with(density) { 24.dp.toPx() }
+    val bottomMarginPx = with(density) { 96.dp.toPx() }
+    val targetRect =
+      Rect(
+        left = cursorRect.left,
+        top = (cursorRect.top - topMarginPx).coerceAtLeast(0f),
+        right = cursorRect.right,
+        bottom = cursorRect.bottom + bottomMarginPx,
+      )
+    runCatching { bringIntoViewRequester.bringIntoView(targetRect) }
+  }
+
+  fun updateContentValue(next: TextFieldValue) {
+    contentFieldValue = next
+    if (next.text != editorState.content) {
+      onUpdateDraft { it.copy(content = next.text) }
+    }
+  }
+
+  fun insertAtCursor(snippet: String, cursorOffsetFromStart: Int = snippet.length) {
+    val current = contentFieldValue
+    val start = current.selection.min.coerceIn(0, current.text.length)
+    val end = current.selection.max.coerceIn(0, current.text.length)
+    val updatedText = current.text.replaceRange(start, end, snippet)
+    val cursorPos = (start + cursorOffsetFromStart).coerceIn(0, updatedText.length)
+    updateContentValue(
+      TextFieldValue(
+        text = updatedText,
+        selection = TextRange(cursorPos),
+      )
+    )
+  }
+
+  fun copySelectionOrAll() {
+    textToolbar.hide()
+    val current = contentFieldValue
+    val hasSelection = current.selection.start != current.selection.end
+    val textToCopy =
+      if (hasSelection) {
+        current.text.substring(
+          current.selection.min.coerceIn(0, current.text.length),
+          current.selection.max.coerceIn(0, current.text.length),
+        )
+      } else {
+        current.text
+      }
+    if (textToCopy.isEmpty()) {
+      clipboardFeedback = "Nothing to copy"
+    } else {
+      clipboardManager.setText(AnnotatedString(textToCopy))
+      clipboardFeedback = if (hasSelection) "Copied selection" else "Copied note"
+    }
+  }
+
+  fun cutSelection() {
+    textToolbar.hide()
+    val current = contentFieldValue
+    val start = current.selection.min.coerceIn(0, current.text.length)
+    val end = current.selection.max.coerceIn(0, current.text.length)
+    if (start == end) {
+      copySelectionOrAll()
+      return
+    }
+    val selected = current.text.substring(start, end)
+    clipboardManager.setText(AnnotatedString(selected))
+    val updatedText = current.text.removeRange(start, end)
+    updateContentValue(TextFieldValue(text = updatedText, selection = TextRange(start)))
+    clipboardFeedback = "Cut selection"
+  }
+
+  fun pasteAtCursor() {
+    textToolbar.hide()
+    val clipText = clipboardManager.getText()?.text
+    if (clipText.isNullOrEmpty()) {
+      clipboardFeedback = "Clipboard is empty"
+      return
+    }
+    insertAtCursor(clipText)
+    clipboardFeedback = "Pasted from clipboard"
+  }
+
+  fun selectAllContent() {
+    textToolbar.hide()
+    val current = contentFieldValue
+    if (current.text.isEmpty()) {
+      clipboardFeedback = "Note is empty"
+      return
+    }
+    contentFieldValue =
+      current.copy(selection = TextRange(0, current.text.length))
+    clipboardFeedback = "Selected all (${current.text.length} chars)"
+  }
 
   val photoPickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -270,6 +433,30 @@ fun CreateEditNoteScreen(
                 },
               )
               DropdownMenuItem(
+                text = { Text("Copy Full Note", color = VaultTextPrimary) },
+                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = accent) },
+                onClick = {
+                  moreOptionsExpanded = false
+                  val full =
+                    if (editorState.title.isNotBlank()) "${editorState.title}\n\n${contentFieldValue.text}"
+                    else contentFieldValue.text
+                  if (full.isNotEmpty()) {
+                    clipboardManager.setText(AnnotatedString(full))
+                    clipboardFeedback = "Copied full note"
+                  } else {
+                    clipboardFeedback = "Nothing to copy"
+                  }
+                },
+              )
+              DropdownMenuItem(
+                text = { Text("Paste from Clipboard", color = VaultTextPrimary) },
+                leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null, tint = accent) },
+                onClick = {
+                  moreOptionsExpanded = false
+                  pasteAtCursor()
+                },
+              )
+              DropdownMenuItem(
                 text = { Text("Note Lock Protection", color = VaultTextPrimary) },
                 leadingIcon = { Icon(VaultIcons.Lock, contentDescription = null, tint = VaultWarning) },
                 onClick = {
@@ -307,7 +494,7 @@ fun CreateEditNoteScreen(
             .fillMaxSize()
             .navigationBarsPadding()
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(editorScrollState)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -328,13 +515,19 @@ fun CreateEditNoteScreen(
             Text(
               text =
                 when {
+                  clipboardFeedback != null -> clipboardFeedback!!
                   editorState.isSaving -> "Encrypting & sealing..."
                   editorState.isAutoSaving -> "Auto-saving encrypted draft..."
                   editorState.lastSavedTimestampMs != null -> "Encrypted & saved locally"
                   else -> "AES-256-GCM memory buffer"
                 },
               style = MaterialTheme.typography.bodySmall,
-              color = if (editorState.isAutoSaving) VaultCyan else VaultTextSecondary,
+              color =
+                when {
+                  clipboardFeedback != null -> accent
+                  editorState.isAutoSaving -> VaultCyan
+                  else -> VaultTextSecondary
+                },
             )
           }
           SecurityBadgeChip(
@@ -510,7 +703,7 @@ fun CreateEditNoteScreen(
           }
         }
 
-        // Rich Text Toolbar & Writing Surface
+        // Rich Text & Clipboard Toolbar + Auto-Scrolling Writing Surface
         if (!isPreviewMode) {
           PremiumVaultCard(
             shape = RoundedCornerShape(14.dp),
@@ -520,23 +713,72 @@ fun CreateEditNoteScreen(
               modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
+              // Dedicated one-tap clipboard controls (Copy / Paste / Cut / Select All)
               IconButton(
-                onClick = { onUpdateDraft { it.copy(content = it.content + "**bold**") } },
+                onClick = { copySelectionOrAll() },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("editor_copy_button"),
+              ) {
+                Icon(
+                  Icons.Default.ContentCopy,
+                  contentDescription = stringResource(R.string.cd_copy_text),
+                  tint = VaultCyan,
+                )
+              }
+              IconButton(
+                onClick = { pasteAtCursor() },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("editor_paste_button"),
+              ) {
+                Icon(
+                  Icons.Default.ContentPaste,
+                  contentDescription = stringResource(R.string.cd_paste_text),
+                  tint = VaultCyan,
+                )
+              }
+              IconButton(
+                onClick = { cutSelection() },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("editor_cut_button"),
+              ) {
+                Icon(
+                  Icons.Default.ContentCut,
+                  contentDescription = stringResource(R.string.cd_cut_text),
+                  tint = VaultTextSecondary,
+                )
+              }
+              IconButton(
+                onClick = { selectAllContent() },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("editor_select_all_button"),
+              ) {
+                Icon(
+                  Icons.Default.SelectAll,
+                  contentDescription = stringResource(R.string.cd_select_all),
+                  tint = VaultTextSecondary,
+                )
+              }
+
+              VerticalDivider(
+                modifier = Modifier.height(22.dp).padding(horizontal = 4.dp),
+                color = VaultGlassBorder,
+              )
+
+              // Cursor-aware markdown formatting actions
+              IconButton(
+                onClick = { insertAtCursor("**bold**", cursorOffsetFromStart = 2) },
                 modifier = Modifier.minimumInteractiveComponentSize(),
               ) {
                 Icon(Icons.Default.FormatBold, contentDescription = "Insert Bold", tint = VaultTextSecondary)
               }
               IconButton(
-                onClick = { onUpdateDraft { it.copy(content = it.content + "*italic*") } },
+                onClick = { insertAtCursor("*italic*", cursorOffsetFromStart = 1) },
                 modifier = Modifier.minimumInteractiveComponentSize(),
               ) {
                 Icon(Icons.Default.FormatItalic, contentDescription = "Insert Italic", tint = VaultTextSecondary)
               }
               IconButton(
                 onClick = {
-                  val prefix =
-                    if (editorState.content.isEmpty() || editorState.content.endsWith("\n")) "" else "\n"
-                  onUpdateDraft { it.copy(content = it.content + "${prefix}# Heading\n") }
+                  val pos = contentFieldValue.selection.min.coerceIn(0, contentFieldValue.text.length)
+                  val before = contentFieldValue.text.substring(0, pos)
+                  val prefix = if (before.isEmpty() || before.endsWith("\n")) "" else "\n"
+                  insertAtCursor("${prefix}# Heading\n")
                 },
                 modifier = Modifier.minimumInteractiveComponentSize(),
               ) {
@@ -544,9 +786,10 @@ fun CreateEditNoteScreen(
               }
               IconButton(
                 onClick = {
-                  val prefix =
-                    if (editorState.content.isEmpty() || editorState.content.endsWith("\n")) "" else "\n"
-                  onUpdateDraft { it.copy(content = it.content + "${prefix}- List item") }
+                  val pos = contentFieldValue.selection.min.coerceIn(0, contentFieldValue.text.length)
+                  val before = contentFieldValue.text.substring(0, pos)
+                  val prefix = if (before.isEmpty() || before.endsWith("\n")) "" else "\n"
+                  insertAtCursor("${prefix}- List item")
                 },
                 modifier = Modifier.minimumInteractiveComponentSize(),
               ) {
@@ -554,16 +797,17 @@ fun CreateEditNoteScreen(
               }
               IconButton(
                 onClick = {
-                  val prefix =
-                    if (editorState.content.isEmpty() || editorState.content.endsWith("\n")) "" else "\n"
-                  onUpdateDraft { it.copy(content = it.content + "${prefix}- [ ] Checklist item") }
+                  val pos = contentFieldValue.selection.min.coerceIn(0, contentFieldValue.text.length)
+                  val before = contentFieldValue.text.substring(0, pos)
+                  val prefix = if (before.isEmpty() || before.endsWith("\n")) "" else "\n"
+                  insertAtCursor("${prefix}- [ ] Checklist item")
                 },
                 modifier = Modifier.minimumInteractiveComponentSize(),
               ) {
                 Icon(Icons.Default.CheckBox, contentDescription = "Insert Checklist", tint = VaultTextSecondary)
               }
               IconButton(
-                onClick = { onUpdateDraft { it.copy(content = it.content + "`code`") } },
+                onClick = { insertAtCursor("`code`", cursorOffsetFromStart = 1) },
                 modifier = Modifier.minimumInteractiveComponentSize(),
               ) {
                 Icon(Icons.Default.Code, contentDescription = "Insert Monospace Code", tint = VaultTextSecondary)
@@ -571,28 +815,40 @@ fun CreateEditNoteScreen(
             }
           }
 
-          OutlinedTextField(
-            value = editorState.content,
-            onValueChange = { body -> onUpdateDraft { it.copy(content = body) } },
-            placeholder = {
-              Text(
-                "Begin writing private notes...\nEncrypted in memory and sealed with AES-256-GCM.",
-                color = VaultTextMuted,
-              )
-            },
-            minLines = 9,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = VaultTextPrimary),
-            colors =
-              OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = accent,
-                unfocusedBorderColor = VaultGlassBorder,
-                focusedContainerColor = VaultCardBackground,
-                unfocusedContainerColor = VaultCardBackground,
-                cursorColor = VaultCyan,
-              ),
+          Surface(
+            color = VaultCardBackground,
             shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().testTag("note_content_input"),
-          )
+            border = BorderStroke(if (isContentFocused) 1.5.dp else 1.dp, if (isContentFocused) accent else VaultGlassBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            BasicTextField(
+              value = contentFieldValue,
+              onValueChange = { next -> updateContentValue(next) },
+              onTextLayout = { layout -> contentTextLayout = layout },
+              textStyle = MaterialTheme.typography.bodyLarge.copy(color = VaultTextPrimary),
+              cursorBrush = SolidColor(VaultCyan),
+              minLines = 9,
+              decorationBox = { innerTextField ->
+                Box(
+                  modifier = Modifier.fillMaxWidth().padding(16.dp),
+                ) {
+                  if (contentFieldValue.text.isEmpty()) {
+                    Text(
+                      text = "Begin writing private notes...\nEncrypted in memory and sealed with AES-256-GCM.",
+                      style = MaterialTheme.typography.bodyLarge,
+                      color = VaultTextMuted,
+                    )
+                  }
+                  innerTextField()
+                }
+              },
+              modifier =
+                Modifier.fillMaxWidth()
+                  .bringIntoViewRequester(bringIntoViewRequester)
+                  .onFocusChanged { isContentFocused = it.isFocused }
+                  .testTag("note_content_input"),
+            )
+          }
         } else {
           PremiumVaultCard(
             shape = RoundedCornerShape(18.dp),

@@ -47,6 +47,7 @@ import com.example.ui.screens.NotesListScreen
 import com.example.ui.screens.PrivacySettingsScreen
 import com.example.ui.screens.SecureBackupScreen
 import com.example.ui.screens.SecuritySettingsScreen
+import com.example.ui.screens.SelfUpdateScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultSetupScreen
 import com.example.ui.screens.VaultWorkspaceScreen
@@ -540,6 +541,10 @@ private fun BlackVaultNavHostContent(
             navController.navigate(SecureBackupRoute)
           },
           onOpenAbout = { navController.navigate(AboutRoute) },
+          onOpenSelfUpdate = {
+            vaultViewModel.clearMessages()
+            navController.navigate(SelfUpdateRoute)
+          },
           onSelectAutoLock = { vaultViewModel.setAutoLockTimeout(it) },
           onToggleScreenshotProtection = { vaultViewModel.setScreenshotProtectionEnabled(it) },
           onTogglePrivacyOverlay = { vaultViewModel.setPrivacyOverlayEnabled(it) },
@@ -585,6 +590,18 @@ private fun BlackVaultNavHostContent(
             } else {
               null
             },
+          onBack = { navController.popBackStack() },
+        )
+      }
+
+      // 17. Offline Verified Self-Update Center
+      composable<SelfUpdateRoute> {
+        val vault = activeVaultType ?: return@composable
+        SelfUpdateScreen(
+          activeVaultType = vault,
+          panicShortcutMode = preferences.panicShortcutMode,
+          onSetExternalPromptActive = { vaultViewModel.setExternalSystemPromptActive(it) },
+          onPanicLock = { vaultViewModel.triggerPanicLock() },
           onBack = { navController.popBackStack() },
         )
       }

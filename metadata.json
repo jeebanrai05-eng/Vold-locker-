@@ -1,0 +1,6 @@
+{
+  "name": "BLACKVAULT",
+  "description": "Offline-first encrypted private notes vault using AES-256-GCM, Android Keystore, BiometricPrompt, and SQLCipher.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

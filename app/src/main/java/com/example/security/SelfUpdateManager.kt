@@ -12,9 +12,12 @@ import androidx.core.content.pm.PackageInfoCompat
 import com.example.BuildConfig
 import java.io.File
 import java.io.FileInputStream
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /**
  * Offline, cryptographically verified APK self-update engine.
@@ -61,12 +64,87 @@ object SelfUpdateManager {
           (status == UpdateStatus.UPDATE_AVAILABLE || status == UpdateStatus.SAME_VERSION_REINSTALL)
   }
 
+  @Serializable
+  data class VersionManifest(
+    val appName: String = "BLACKVAULT",
+    val packageName: String = "com.example",
+    val versionCode: Long = 1L,
+    val versionName: String = "1.0.0",
+    val tag: String = "v1.0.0",
+    val releaseDate: String = "",
+    val minSdk: Int = 24,
+    val apkFileName: String = "",
+    val apkSha256: String = "",
+    val signingCertSha256: String = "",
+    val releaseNotes: List<String> = emptyList(),
+  )
+
+  private val manifestJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+  }
+
+  sealed class ManifestCheckResult {
+    data class Verified(val message: String) : ManifestCheckResult()
+
+    data class Mismatch(val message: String) : ManifestCheckResult()
+  }
+
   sealed class InstallLaunchResult {
     data object Launched : InstallLaunchResult()
 
     data class UnknownSourcesPermissionRequired(val settingsIntent: Intent) : InstallLaunchResult()
 
     data class Error(val message: String) : InstallLaunchResult()
+  }
+
+  suspend fun parseVersionManifestFromUri(context: Context, uri: Uri): Result<VersionManifest> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val rawBytes =
+          context.contentResolver.openInputStream(uri)?.use { stream ->
+            val data = stream.readBytes()
+            if (data.size > 256 * 1024) {
+              throw IllegalArgumentException("version.json exceeds maximum allowed size (256 KB).")
+            }
+            data
+          } ?: throw IllegalStateException("Unable to open version.json file.")
+        val rawText = String(rawBytes, StandardCharsets.UTF_8)
+        manifestJson.decodeFromString<VersionManifest>(rawText)
+      }
+    }
+
+  fun verifyInspectionAgainstManifest(
+    inspection: SelfUpdateInspection,
+    manifest: VersionManifest,
+  ): ManifestCheckResult {
+    if (manifest.packageName.isNotBlank() && manifest.packageName != inspection.archivePackageName) {
+      return ManifestCheckResult.Mismatch(
+        "Manifest package (${manifest.packageName}) does not match APK (${inspection.archivePackageName})."
+      )
+    }
+    if (manifest.versionCode > 0L && manifest.versionCode != inspection.archiveVersionCode) {
+      return ManifestCheckResult.Mismatch(
+        "Manifest build (${manifest.versionCode}) does not match APK build (${inspection.archiveVersionCode})."
+      )
+    }
+    if (manifest.apkSha256.isNotBlank() && !manifest.apkSha256.equals(inspection.fileSha256, ignoreCase = true)) {
+      return ManifestCheckResult.Mismatch(
+        "APK SHA-256 checksum does not match version.json! Do not install this file."
+      )
+    }
+    if (
+      manifest.signingCertSha256.isNotBlank() &&
+        inspection.archiveCertSha256 != null &&
+        !manifest.signingCertSha256.equals(inspection.archiveCertSha256, ignoreCase = true)
+    ) {
+      return ManifestCheckResult.Mismatch(
+        "APK signing certificate does not match version.json!"
+      )
+    }
+    return ManifestCheckResult.Verified(
+      "Matches version.json (${manifest.tag}, Build ${manifest.versionCode})."
+    )
   }
 
   fun getInstalledCertSha256(context: Context): String? {

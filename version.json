@@ -1,0 +1,18 @@
+{
+  "appName": "BLACKVAULT",
+  "packageName": "com.example",
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "tag": "v1.0.0",
+  "releaseDate": "2026-12-29",
+  "minSdk": 24,
+  "apkFileName": "BLACKVAULT-v1.0.0-release.apk",
+  "apkSha256": "",
+  "signingCertSha256": "",
+  "releaseNotes": [
+    "Initial v1.0.0 offline encrypted vault release (AES-256-GCM + SQLCipher + Android Keystore).",
+    "Added phone-friendly upload keystore generator workflow and verified offline Self-Update center.",
+    "Upgraded note editor with smooth cursor-tracking auto-scroll and one-tap Copy, Paste, Cut, and Select All controls.",
+    "Fixed floating ActionMode lifecycle teardown errors across screen transitions and text selection."
+  ]
+}

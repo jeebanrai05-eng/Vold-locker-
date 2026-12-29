@@ -89,8 +89,27 @@ fun SelfUpdateScreen(
   val installedCert = remember { SelfUpdateManager.getInstalledCertSha256(context) }
   var isInspecting by remember { mutableStateOf(false) }
   var inspection by remember { mutableStateOf<SelfUpdateManager.SelfUpdateInspection?>(null) }
+  var loadedManifest by remember { mutableStateOf<SelfUpdateManager.VersionManifest?>(null) }
   var feedbackMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
   var pendingPermissionIntent by remember { mutableStateOf<android.content.Intent?>(null) }
+
+  val manifestPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+      onSetExternalPromptActive(false)
+      if (uri != null) {
+        scope.launch {
+          val parsed = SelfUpdateManager.parseVersionManifestFromUri(context, uri)
+          parsed
+            .onSuccess { manifest ->
+              loadedManifest = manifest
+              feedbackMessage = "Loaded version.json (${manifest.tag}, Build ${manifest.versionCode})." to false
+            }
+            .onFailure { err ->
+              feedbackMessage = (err.message ?: "Invalid version.json file.") to true
+            }
+        }
+      }
+    }
 
   val apkPickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -249,6 +268,66 @@ fun SelfUpdateScreen(
                 Text("Select Signed APK Update", color = VaultBackground, style = MaterialTheme.typography.titleSmall)
               }
             }
+
+            OutlinedButton(
+              onClick = {
+                onSetExternalPromptActive(true)
+                manifestPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+              },
+              border = BorderStroke(1.dp, VaultGlassBorder),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("select_version_json_button"),
+            ) {
+              Icon(VaultIcons.FileText, contentDescription = null, tint = VaultCyan, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text =
+                  if (loadedManifest != null) "Replace version.json (${loadedManifest?.tag})"
+                  else "Import version.json (Optional Checksum)",
+                color = VaultTextPrimary,
+              )
+            }
+          }
+        }
+
+        loadedManifest?.let { manifest ->
+          val isNewer = manifest.versionCode > BuildConfig.VERSION_CODE.toLong()
+          PremiumVaultCard(
+            borderColor = if (isNewer) VaultCyan.copy(alpha = 0.55f) else VaultGlassBorder,
+            modifier = Modifier.fillMaxWidth().testTag("version_manifest_card"),
+          ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Release Manifest (${manifest.tag})",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = VaultTextPrimary,
+                )
+                SecurityBadgeChip(
+                  text = if (isNewer) "NEWER BUILD" else "CURRENT",
+                  accentColor = if (isNewer) VaultCyan else VaultSuccess,
+                )
+              }
+              Text(
+                text = "v${manifest.versionName} • Build ${manifest.versionCode}" +
+                  if (manifest.releaseDate.isNotBlank()) " • ${manifest.releaseDate}" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = VaultTextSecondary,
+              )
+              if (manifest.releaseNotes.isNotEmpty()) {
+                manifest.releaseNotes.forEach { note ->
+                  Text(
+                    text = "• $note",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VaultTextSecondary,
+                  )
+                }
+              }
+            }
           }
         }
 
@@ -342,7 +421,24 @@ fun SelfUpdateScreen(
                 )
               }
 
-              if (report.canInstall && report.stagedFilePath != null) {
+              val manifestCheck =
+                loadedManifest?.let {
+                  SelfUpdateManager.verifyInspectionAgainstManifest(report, it)
+                }
+              val manifestPassed = manifestCheck !is SelfUpdateManager.ManifestCheckResult.Mismatch
+
+              if (manifestCheck != null) {
+                StatusBanner(
+                  message =
+                    when (manifestCheck) {
+                      is SelfUpdateManager.ManifestCheckResult.Verified -> manifestCheck.message
+                      is SelfUpdateManager.ManifestCheckResult.Mismatch -> manifestCheck.message
+                    },
+                  isError = !manifestPassed,
+                )
+              }
+
+              if (report.canInstall && manifestPassed && report.stagedFilePath != null) {
                 Button(
                   onClick = {
                     val launch =
@@ -426,7 +522,10 @@ fun SelfUpdateScreen(
             }
             Text(
               text =
-                "GitHub Actions workflow \"Generate Upload Keystore (Phone Friendly)\" is included at .github/workflows/generate-upload-keystore.yml with manual workflow_dispatch trigger. Always sign future APK updates with the same upload keystore so Self-Update verifies the SHA-256 signature and preserves your encrypted vault.",
+                "GitHub Actions workflows included:\n" +
+                  "• \"Generate Upload Keystore (Phone Friendly)\" (.github/workflows/generate-upload-keystore.yml)\n" +
+                  "• \"Build & Release APK (v1.0.0)\" (.github/workflows/release-apk.yml) — builds the APK, computes SHA-256 checksums, updates version.json, and publishes the GitHub Release.\n" +
+                  "Always sign future APK updates with the same upload keystore so Self-Update verifies the SHA-256 signature and preserves your encrypted vault.",
               style = MaterialTheme.typography.bodySmall,
               color = VaultTextSecondary,
             )
